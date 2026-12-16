@@ -1,9 +1,11 @@
 #!ipxe
-# ThinRDP iPXE. Sources, in order:
-#   1. DHCP option 210 (http://<mgr>/thinrdp) — management container, fastest
-#   2. tftp://<next-server>/thinrdp           — files on the router
-#   3. GitHub Pages over HTTPS                — when the router has no room
-echo ThinRDP @VER@ (iPXE)
+# ThinRDP iPXE (BIOS undionly.kpxe, UEFI x64 ipxe.efi; 32-bit UEFI uses grubia32.efi). Sources:
+#   1. DHCP option 210 (http://<mgr>/thinrdp) - management container, fastest
+#   2. tftp://<next-server>/thinrdp           - files on the router
+#   3. GitHub Pages over HTTPS                - when the router has no room
+# Flavor: UEFI or a 64-bit CPU -> x86_64 files (vmlinuz64...), else i686 (vmlinuz...).
+# Per-machine override: thinrdp/hosts/<mac with dashes>.ipxe, e.g.  set sfx
+echo ThinRDP @VER@ (iPXE, ${platform}/${buildarch})
 :retry_dhcp
 dhcp || goto retry_dhcp
 set gh @PAGES@/v@VER@/tftp/thinrdp
@@ -11,18 +13,33 @@ set tf tftp://${next-server}/thinrdp
 set args BOOTIF=01-${netX/mac:hexhyp} thinrdp.srv=${next-server}
 set http ${210:string}
 
-menu ThinRDP @VER@
+set sfx 64
+iseq ${platform} efi && goto flavor_ok ||
+cpuid --ext 29 && goto flavor_ok ||
+set sfx
+:flavor_ok
+set hostf hosts/${netX/mac:hexhyp}.ipxe
+isset ${http} && chain --autofree ${http}/${hostf} ||
+isset ${http} || chain --autofree ${tf}/${hostf} ||
+iseq ${sfx} 64 && set fname 64-bit || set fname 32-bit
+
+menu ThinRDP @VER@ (${fname})
 item normal   Normal boot
-item safe     Safe video (VESA)
+item safe     Safe video (VESA / UEFI framebuffer)
 item safe800  Safe video 800x600 (framebuffer)
 item debug    Debug (root console on Ctrl+Alt+F2)
+item compat   Compatibility: 32-bit build (legacy BIOS only)
 choose --timeout 3000 --default normal target || set target normal
 goto ${target}
+:compat
+iseq ${platform} efi && echo The 32-bit build needs legacy BIOS boot, using 64-bit && goto normal ||
+set sfx
+set fname 32-bit
 :normal
 set extra quiet loglevel=3
 goto boot
 :safe
-set extra quiet loglevel=3 nomodeset thinrdp.video=vesa
+iseq ${platform} efi && set extra quiet loglevel=3 nomodeset thinrdp.video=fbdev || set extra quiet loglevel=3 nomodeset thinrdp.video=vesa
 goto boot
 :safe800
 set extra quiet loglevel=3 nomodeset vga=0x314 thinrdp.video=fbdev thinrdp.res=800x600
@@ -32,15 +49,21 @@ set extra loglevel=7 thinrdp.debug
 goto boot
 
 :boot
+set k vmlinuz${sfx}
+set i initrd${sfx}.xz
+# initrd= is for the EFI stub of older kernels; bzImage boot ignores it
+set kargs initrd=initrd.xz ${args} ${extra}
 isset ${http} || goto try_tftp
-echo Loading from ${http} ...
-kernel ${http}/vmlinuz ${args} thinrdp.url=${http} ${extra} && initrd ${http}/initrd.xz && boot ||
+echo Loading ${fname} from ${http} ...
+kernel ${http}/${k} ${kargs} thinrdp.url=${http} && initrd --name initrd.xz ${http}/${i} && boot ||
 :try_tftp
-echo Loading from ${tf} ...
-kernel ${tf}/vmlinuz ${args} ${extra} && initrd ${tf}/initrd.xz && boot ||
+echo Loading ${fname} from ${tf} ...
+kernel ${tf}/${k} ${kargs} && initrd --name initrd.xz ${tf}/${i} && boot ||
 echo Not on the router, syncing clock and fetching from GitHub Pages...
 ntp ${next-server} || ntp pool.ntp.org ||
-kernel ${gh}/vmlinuz ${args} ${extra} && initrd ${gh}/initrd.xz && boot ||
+kernel ${gh}/${k} ${kargs} && initrd --name initrd.xz ${gh}/${i} && boot ||
+# 64-bit files missing everywhere (older release?) -> fall back to 32-bit on BIOS
+iseq ${platform} pcbios && iseq ${sfx} 64 && echo 64-bit build not found, trying 32-bit && set sfx && set fname 32-bit && goto boot ||
 echo Boot failed, retrying in 10 s
 sleep 10
 goto boot

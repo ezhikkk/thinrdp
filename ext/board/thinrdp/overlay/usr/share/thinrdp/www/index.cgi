@@ -21,7 +21,7 @@ td{padding:4px 12px;border-bottom:1px solid #ddd}td:first-child{color:#666}pre{b
 <tr><td>IP / MAC</td><td>$DHCP_IP / $BOOT_MAC ($BOOT_IF)</td></tr>
 <tr><td>Uptime</td><td>$(uptime)</td></tr>
 <tr><td>Memory</td><td>$(free -m | awk '/Mem/{print $3" / "$2" MB"}')</td></tr>
-<tr><td>CPU</td><td>$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2)</td></tr>
+<tr><td>CPU</td><td>$(grep -m1 "model name" /proc/cpuinfo | cut -d: -f2) (build: $(cat /etc/thinrdp/flavor 2>/dev/null), SSE2: $(grep -qw sse2 /proc/cpuinfo && echo yes || echo no))</td></tr>
 <tr><td>Video</td><td>X $xorg, driver: $(cat /run/thinrdp/video.ok 2>/dev/null || echo '?'), mode: $(awk '/\*/{print $1; exit}' /run/thinrdp/xrandr.txt 2>/dev/null)</td></tr>
 <tr><td>RDP</td><td>$RDP_SERVER — $rdp</td></tr>
 <tr><td>Packs</td><td>$(cat /run/thinrdp/packs)</td></tr>

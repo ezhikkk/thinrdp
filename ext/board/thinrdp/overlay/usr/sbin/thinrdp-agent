@@ -6,7 +6,7 @@ if [ -z "$url" ] && [ -n "$BOOT_URL" ]; then
     url=$(echo "$BOOT_URL" | sed -E 's#^(https?://[^/]+).*#\1#')
 fi
 [ -n "$url" ] || exit 0
-ver=$(cat /etc/thinrdp/version 2>/dev/null)
+ver="$(cat /etc/thinrdp/version 2>/dev/null)+$(cat /etc/thinrdp/flavor 2>/dev/null)"
 while :; do
     . /etc/thinrdp/lib.sh
     rdp=0; pidof xfreerdp >/dev/null && rdp=1

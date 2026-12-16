@@ -7,3 +7,5 @@
 #undef  SANBOOT_PROTO_AOE
 #undef  SANBOOT_PROTO_IB_SRP
 #undef  SANBOOT_PROTO_FCP
+#define CPUID_CMD          /* pick the i686 or x86_64 flavor */
+#define IMAGE_SCRIPT

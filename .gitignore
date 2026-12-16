@@ -14,3 +14,5 @@
 /buildroot-*.tar.*
 /test/chr/*.zip
 /ipxe/embed.ipxe
+/test/tftp-all/
+/out-tftp64/

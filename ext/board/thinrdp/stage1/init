@@ -113,12 +113,16 @@ rm -f /run/thinrdp/g.conf /run/thinrdp/h.conf
 CONF_PACKS=$(. /run/thinrdp/thinrdp.conf 2>/dev/null; echo "$PACKS")
 
 # ---- decide which packs this box needs ----
+# this initrd's flavor: "" = i686, "64" = x86_64; release packs carry the suffix
+SFX=$(cat /etc/thinrdp/suffix 2>/dev/null)
+inrel() { grep -q " $1\$" /etc/thinrdp/SHA256SUMS; }
 PACKS="system modules"
 for d in /sys/bus/pci/devices/*; do
     v=$(cat $d/vendor); c=$(cat $d/class)
     while read -r mv mc pack; do
         case "$mv" in ''|\#*) continue ;; esac
         [ "$mv" = "$v" ] || [ "$mv" = any ] || continue
+        inrel "$pack$SFX.sqfs" || continue   # not shipped for this flavor
         case "$c" in $mc*) case " $PACKS " in *" $pack "*) ;; *) PACKS="$PACKS $pack" ;; esac ;; esac
     done < /etc/packs.map
 done
@@ -129,11 +133,13 @@ for p in $PACKS; do
     case " $DONE " in *" $p "*) continue ;; esac; DONE="$DONE $p"
     log "Loading $p..."
     ok=
-    for try in 1 2 3; do fetch_pack "$p.sqfs" "/run/packs/$p.sqfs" && { ok=1; break; }; sleep 2; done
+    f="$p$SFX.sqfs"   # site extra packs may be flavor-neutral: <name>.sqfs
+    inrel "$f" || [ -z "$SFX" ] || { fetch_local "$f" "/run/packs/$p.sqfs" || f="$p.sqfs"; }
+    for try in 1 2 3; do fetch_pack "$f" "/run/packs/$p.sqfs" && { ok=1; break; }; sleep 2; done
     [ -n "$ok" ] && log "  $p: ok ($SRC, $(($(wc -c < /run/packs/$p.sqfs)/1024)) KB)"
     if [ -z "$ok" ]; then
-        case "$p" in system|modules) die "cannot download $p.sqfs (tftp://$SRV, ${URL:-no http}, ${GH:-no GitHub mirror})" ;; esac
-        log "  pack $p not found, skipped"; continue
+        case "$p" in system|modules) die "cannot download $f (tftp://$SRV, ${URL:-no http}, ${GH:-no GitHub mirror})" ;; esac
+        log "  pack $f not found, skipped"; continue
     fi
     mkdir -p "/run/layers/$p"
     mount -t squashfs -o loop,ro "/run/packs/$p.sqfs" "/run/layers/$p" || die "corrupt pack $p.sqfs"

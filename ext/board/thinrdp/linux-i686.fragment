@@ -1,0 +1,16 @@
+# ---- CPU: any i686 (P2/P3/P4/PM/Athlon/AthlonXP/Sempron/C3-2), no PAE ----
+CONFIG_M686=y
+CONFIG_X86_GENERIC=y
+CONFIG_HIGHMEM4G=y
+# CONFIG_HIGHMEM64G is not set
+# CONFIG_X86_PAE is not set
+CONFIG_PCI_GOANY=y
+# legacy-only AGP bridges
+CONFIG_AGP_AMD=y
+CONFIG_AGP_NVIDIA=y
+CONFIG_AGP_ATI=y
+# GCN+ AMD cards fall back to vesa here; amdgpu lives in the x86_64 flavor
+# CONFIG_DRM_AMDGPU is not set
+# Xorg int10 (vesa driver, POST of secondary cards) uses vm86 on i386
+CONFIG_X86_LEGACY_VM86=y
+CONFIG_VM86=y

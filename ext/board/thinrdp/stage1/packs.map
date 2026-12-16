@@ -1,4 +1,9 @@
 # Which extra packs stage1 fetches, by PCI vendor and class prefix.
 # <vendor|any> <class-prefix> <pack>
-# AMD/ATI display controllers -> radeon microcode (r100..evergreen)
+# A pack is used only if this flavor ships it (listed in the initrd's SHA256SUMS):
+# the i686 flavor has fw-radeon only; x86_64 has all three.
+# AMD/ATI display: radeon microcode (r100..northern islands), amdgpu firmware (GCN and newer)
 0x1002 0x03 fw-radeon
+0x1002 0x03 fw-amdgpu
+# Intel display: GuC/HuC/DMC firmware for i915 (Skylake+) and xe
+0x8086 0x03 fw-intel
