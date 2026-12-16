@@ -18,6 +18,7 @@
 #   trRdpServer  RDP server written into a NEW thinrdp.conf
 #   trNetwork    "10.1.0.0/24,10.2.0.0/23"         (default: every DHCP network without PXE)
 #   trMode       auto | container | local | tiny   (default auto)
+#   trFlavors    auto | all | i686 | x86_64         (default auto: all that fit; the rest come from GitHub)
 #   trStorage    auto | "" (flash) | usb1 | sata1   (default auto: biggest)
 #   trMgrIp      IP for the management container   (default: free address high in the LAN)
 #   trAdminPass  dashboard password                (default: random, printed)
@@ -27,7 +28,7 @@
 
 :global trBase; :global trVersion; :global trRdpServer; :global trNetwork; :global trMode
 :global trStorage; :global trMgrIp; :global trAdminPass; :global trConfirm; :global trPrepare
-:global trDryRun; :global trInternal
+:global trDryRun; :global trInternal; :global trFlavors
 
 :local defBase "https://ezhikkk.github.io/thinrdp"
 :local tag "thinrdp"
@@ -174,16 +175,64 @@ $say ("container: arch=" . $archOk . " package=" . $pkgOk . " device-mode=" . $d
 :local have ([:len [/file find where name=($relDir . "/complete.txt")]] > 0)
 :local cur [$readf ($dir . "/current.txt")]
 
-# ---- choose mode ----
-:local need (45 * $mib); :if ($mode = "tiny") do={ :set need $mib }
+# ---- release manifest: "<class> <bytes> <path>" per file (class: boot | i686 | x86_64) ----
+:local fBoot ({}); :local fI686 ({}); :local f64 ({})
+:local szBoot 0; :local szI686 0; :local sz64 0
+:do {
+    :local r
+    :if ($ck != "") do={ :set r [/tool fetch url=($rel . "/files.txt") check-certificate=$ck output=user as-value] } else={ :set r [/tool fetch url=($rel . "/files.txt") output=user as-value] }
+    :local man ($r->"data"); :local p 0
+    :while ($p < [:len $man]) do={
+        :local e [:find $man "\n" ($p - 1)]; :if ([:typeof $e] = "nil") do={ :set e [:len $man] }
+        :local ln [:pick $man $p $e]; :set p ($e + 1)
+        :local s1 [:find $ln " "]
+        :if ([:typeof $s1] != "nil") do={
+            :local s2 [:find $ln " " $s1]
+            :local cls [:pick $ln 0 $s1]; :local sz [:tonum [:pick $ln ($s1 + 1) $s2]]; :local fp [:pick $ln ($s2 + 1) [:len $ln]]
+            :if ($cls = "boot") do={ :set fBoot ($fBoot, $fp); :set szBoot ($szBoot + $sz) }
+            :if ($cls = "i686") do={ :set fI686 ($fI686, $fp); :set szI686 ($szI686 + $sz) }
+            :if ($cls = "x86_64") do={ :set f64 ($f64, $fp); :set sz64 ($sz64 + $sz) }
+        }
+    }
+} on-error={
+    # releases before 0.2 have no manifest: their fixed file list (i686 only)
+    :set fBoot {"undionly.kpxe";"thinrdp/VERSION"}; :set szBoot $mib
+    :set fI686 {"pxelinux.0";"ldlinux.c32";"boot.msg";"pxelinux.cfg/default";"thinrdp/SHA256SUMS";"thinrdp/vmlinuz";"thinrdp/initrd.xz";"thinrdp/system.sqfs";"thinrdp/modules.sqfs";"thinrdp/fw-radeon.sqfs"}
+    :set szI686 (45 * $mib)
+}
+:if ([:len $fBoot] = 0) do={ $fail ("release manifest " . $rel . "/files.txt is empty") }
+
+# ---- choose mode and flavors ----
+# flavors not stored on the router are still bootable: iPXE/stage1 fetch them from GitHub Pages
+:local flav [$str $trFlavors]; :if ($flav = "") do={ :set flav "auto" }
+:if ([:len $f64] = 0 && $flav != "i686") do={ :set flav "i686" }
+:local ctImg (20 * $mib)
+:local szFor do={
+    :if ($2 = "all") do={ :return (($1->"i") + ($1->"x")) }
+    :if ($2 = "i686") do={ :return ($1->"i") }
+    :if ($2 = "x86_64") do={ :return ($1->"x") }
+    :return 0
+}
+:local szs {"i"=$szI686; "x"=$sz64}
+:if ($flav = "auto") do={
+    :local reserve (2 * $mib); :if ($mode = "container" || ($mode = "auto" && $canCt)) do={ :set reserve ($reserve + $ctImg) }
+    :set flav "none"
+    :foreach c in={"all";"i686"} do={
+        :if ($flav = "none" && ($have || $rootFree > ($szBoot + [$szFor $szs $c] + $reserve))) do={ :set flav $c }
+    }
+    :if ($flav = "none") do={ :set flav "all" }
+}
+:local need ($szBoot + [$szFor $szs $flav])
+:if ($mode = "tiny") do={ :set need $szBoot }
 :if ($have) do={ :set need 0 }
 :if ($mode = "auto") do={
-    :if ($canCt && $rootFree > ($need + 20 * $mib)) do={ :set mode "container" } else={
-        :if ($rootFree > ($need + 2 * $mib)) do={ :set mode "local" } else={ :set mode "tiny"; :set need $mib }
+    :if ($canCt && $rootFree > ($need + $ctImg)) do={ :set mode "container" } else={
+        :if ($rootFree > ($need + 2 * $mib)) do={ :set mode "local" } else={ :set mode "tiny"; :set need $szBoot }
     }
 }
 :if ($mode = "container" && !$canCt) do={ $fail ("container mode is not possible here (see the 'container:' line above)") }
-:if ($mode = "tiny" && !$have) do={ :set need $mib }
+:if ($mode = "tiny" && !$have) do={ :set need $szBoot }
+:if ($mode = "tiny") do={ :set flav "none" }
 :if ($rootFree < ($need + 2 * $mib)) do={ $fail ("not enough space: need ~" . (($need / $mib) + 2) . " MB, free " . ($rootFree / $mib) . " MB (try trStorage=usb1 or trMode=tiny)") }
 
 :local mgrIp ""
@@ -194,24 +243,35 @@ $say ("container: arch=" . $archOk . " package=" . $pkgOk . " device-mode=" . $d
             :local va [:tostr [/interface veth get $vv address]]
             :set mgrIp [:toip [:pick $va 0 [:find $va "/"]]]
         } else={
+          # keep the address of an earlier install, so the dashboard URL does not move
+          :local saved [$readf ($dir . "/mgr-ip.txt")]
+          :if ($saved != "" && ([:toip $saved] in $netAddr) && \
+               [:len [/ip address find where address~("^" . $saved . "/")]] = 0 && \
+               [:len [/ip arp find where address=[:toip $saved] && mac-address!=02:54:44:52:50:01]] = 0) do={
+              :set mgrIp [:toip $saved]
+          } else={
             :local i ($netSize - 6)
             :local lo ($netSize - 60); :if ($lo < 2) do={ :set lo 2 }
             :while ($i > $lo && $mgrIp = "") do={
                 :local cand ($netBase + $i)
                 :if ([:len [/ip address find where address~("^" . $cand . "/")]] = 0 && \
                      [:len [/ip dhcp-server lease find where address=$cand]] = 0 && \
-                     [:len [/ip arp find where address=$cand]] = 0) do={ :set mgrIp $cand }
+                     [:len [/ip arp find where address=$cand && mac-address!=02:54:44:52:50:01]] = 0) do={ :set mgrIp $cand }
                 :set i ($i - 1)
             }
+          }
         }
     }
     :if ([:typeof $mgrIp] != "ip") do={ $fail ("no free IP for the container in " . $netAddr . " - set trMgrIp") }
 }
 
 $say ("PLAN: ThinRDP " . $ver . ", mode " . $mode . ", networks " . $netList)
+:if ($flav = "none") do={ $say ("stored on the router: boot loaders only (BIOS + UEFI); system from GitHub Pages") } else={
+    :if ($have) do={ $say ("stored on the router: " . [$readf ($relDir . "/complete.txt")] . " (already downloaded)") } else={
+        $say ("stored on the router: " . $flav . " (" . (($need + $mib - 1) / $mib) . " MB); other flavors from GitHub Pages") } }
 :if ($cur != "") do={ $say ("currently installed: " . $cur . " (kept for rollback)") }
 :if ($mode = "container") do={ $say ("management container: " . $mgrIp . " on " . $lanIf) }
-:if ($dry) do={ $say ("trDryRun=yes - nothing changed."); :error "dry-run" }
+:if ($dry) do={ $say ("trDryRun=yes - nothing changed."); :error "dry run finished (this is not an error)" }
 
 # =============== 2. download (no config change yet) ===============
 :local get do={
@@ -226,9 +286,9 @@ $say ("PLAN: ThinRDP " . $ver . ", mode " . $mode . ", networks " . $netList)
     :return $ok
 }
 :if (!$have) do={
-    :local files {"undionly.kpxe";"pxelinux.0";"ldlinux.c32";"boot.msg";"pxelinux.cfg/default";"thinrdp/VERSION";"thinrdp/SHA256SUMS"}
-    :if ($mode != "tiny") do={ :set files ($files, "thinrdp/vmlinuz", "thinrdp/initrd.xz", "thinrdp/system.sqfs", "thinrdp/modules.sqfs", "thinrdp/fw-radeon.sqfs") }
-    :if ($mode = "tiny") do={ :set files {"undionly.kpxe";"thinrdp/VERSION"} }
+    :local files $fBoot
+    :if ($flav = "all" || $flav = "i686") do={ :set files ($files, $fI686) }
+    :if ($flav = "all" || $flav = "x86_64") do={ :set files ($files, $f64) }
     :foreach f in=$files do={
         $say ("downloading " . $f)
         :if (![$get url=($rel . "/tftp/" . $f) dst=($relDir . "/tftp/" . $f) ck=$ck]) do={
@@ -243,7 +303,7 @@ $say ("PLAN: ThinRDP " . $ver . ", mode " . $mode . ", networks " . $netList)
             $fail ("container image download failed")
         }
     }
-    $writef ($relDir . "/complete.txt") ($ver . " " . $mode . "\n")
+    $writef ($relDir . "/complete.txt") ($ver . " " . $mode . " " . $flav . "\n")
     $say ("release " . $ver . " downloaded completely")
 } else={ $say ("release " . $ver . " already downloaded") }
 # installer, uninstaller and rollback live on the router as files (needed by the auto-undo below)
@@ -288,9 +348,12 @@ $say ("PLAN: ThinRDP " . $ver . ", mode " . $mode . ", networks " . $netList)
     # drop our previous objects (upgrade = clean re-apply)
     :do { /container stop [find where name="thinrdp"] } on-error={}
     :local w 0
-    :while ($w < 30 && [:len [/container find where name="thinrdp" && running]] > 0) do={ :delay 1s; :set w ($w + 1) }
-    :do { /container remove [find where name="thinrdp"] } on-error={}
-    :set w 0; :while ($w < 60 && [:len [/container find where name="thinrdp"]] > 0) do={ :delay 1s; :set w ($w + 1) }
+    # stopping takes a while; remove only works once it is stopped
+    :while ($w < 180 && [:len [/container find where name="thinrdp"]] > 0) do={
+        :do { /container remove [find where name="thinrdp" && stopped] } on-error={}
+        :delay 2s; :set w ($w + 2)
+    }
+    :if ([:len [/container find where name="thinrdp"]] > 0) do={ :error "the old container could not be removed (stop it by hand: /container stop thinrdp)" }
     :do { /container mounts remove [find where list="thinrdp"] } on-error={}
     :do { /container envs remove [find where list="thinrdp"] } on-error={}
     /interface bridge port remove [find where comment=$tag]
@@ -299,6 +362,9 @@ $say ("PLAN: ThinRDP " . $ver . ", mode " . $mode . ", networks " . $netList)
     /ip tftp remove [find where comment=$tag]
     /ip firewall filter remove [find where comment=$tag]
     /ip firewall address-list remove [find where list=thinrdp-clients]
+    :do { /ip dhcp-server matcher remove [find where comment=$tag] } on-error={}
+    :do { /ip dhcp-server option sets remove [find where comment=$tag] } on-error={}
+    /ip dhcp-server option remove [find where comment=$tag && name~"^thinrdp-efi"]
 
     # TFTP: configs from site/, everything else from the active release
     /ip tftp add req-filename="^thinrdp/(thinrdp\\.conf|hosts/.*)\$" real-filename=($dir . "/site/") ip-addresses=$netList allow=yes read-only=yes comment=$tag
@@ -315,13 +381,14 @@ $say ("PLAN: ThinRDP " . $ver . ", mode " . $mode . ", networks " . $netList)
         :if ($pass = "") do={ :set pass [$readf ($dir . "/admin-pass.txt")] }
         :if ($pass = "") do={ :set pass [:rndstr length=12 from="abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"] }
         $writef ($dir . "/admin-pass.txt") ($pass . "\n")
+        $writef ($dir . "/mgr-ip.txt") ($mgrIp . "\n")
         /interface veth add name="veth-thinrdp" address=($mgrIp . "/" . $prefix) gateway=$gw container-mac-address=02:54:44:52:50:01 comment=$tag
         /interface bridge port add bridge=$lanIf interface="veth-thinrdp" comment=$tag
         :if ($dhcpSrv != "") do={ /ip dhcp-server lease add address=$mgrIp mac-address=02:54:44:52:50:01 server=$dhcpSrv comment=$tag }
         /container mounts add list=thinrdp src=$dir dst=/data comment=$tag
         /container envs add list=thinrdp key=ADMIN_PASSWORD value=$pass comment=$tag
         /container add name=thinrdp file=($relDir . "/thinrdp-mgr.tar") interface="veth-thinrdp" root-dir=($pfx . "thinrdp-ct") \
-            mountlists=thinrdp envlists=thinrdp start-on-boot=yes logging=yes comment=$tag
+            mountlists=thinrdp envlists=thinrdp dns=$gw start-on-boot=yes logging=yes comment=$tag
         $say ("extracting container...")
         :set w 0
         :while ($w < 180 && [:len [/container find where name="thinrdp" && stopped]] = 0) do={ :delay 1s; :set w ($w + 1) }
@@ -357,6 +424,36 @@ $say ("PLAN: ThinRDP " . $ver . ", mode " . $mode . ", networks " . $netList)
         :if ($mode = "container") do={ :if ([:len $opts] > 0) do={ :set opts ($opts . ",") }; :set opts ($opts . "thinrdp-url") }
         /ip dhcp-server network set $n next-server=$g boot-file-name="undionly.kpxe" dhcp-option=$opts
     }
+
+    # UEFI clients (DHCP option 93) get ipxe.efi / grubia32.efi instead of undionly.kpxe.
+    # Matchers are per DHCP server: only servers whose pool is inside a ThinRDP network.
+    /ip dhcp-server option add name=thinrdp-efi64 code=67 value="'ipxe.efi'" comment=$tag
+    /ip dhcp-server option add name=thinrdp-efi32 code=67 value="'grubia32.efi'" comment=$tag
+    :local extra ""; :if ($mode = "container") do={ :set extra ",thinrdp-url" }
+    /ip dhcp-server option sets add name=thinrdp-efi64 options=("thinrdp-efi64" . $extra) comment=$tag
+    /ip dhcp-server option sets add name=thinrdp-efi32 options=("thinrdp-efi32" . $extra) comment=$tag
+    :local nm 0
+    :foreach s in=[/ip dhcp-server find] do={
+        :local sname [/ip dhcp-server get $s name]
+        :local spool [:tostr [/ip dhcp-server get $s address-pool]]
+        :local first ""
+        :if ($spool != "static-only") do={
+            :local rg [/ip pool get [find where name=$spool] ranges]
+            :local r0 [:tostr [:pick $rg 0]]
+            :if ([:find $r0 "-"] > 0) do={ :set first [:pick $r0 0 [:find $r0 "-"]] } else={ :set first $r0 }
+            :if ([:find $first "/"] > 0) do={ :set first [:pick $first 0 [:find $first "/"]] }
+        }
+        :local mine false
+        :if ($first != "") do={ :foreach n in=$nets do={ :if ([:toip $first] in [/ip dhcp-server network get $n address]) do={ :set mine true } } }
+        :if ($mine) do={
+            # 7 = EFI x64 (9 is used by some firmware for the same), 6 = EFI IA32
+            /ip dhcp-server matcher add name=("thinrdp-efi64-" . $sname) server=$sname code=93 value=0x0007 matching-type=exact option-set=thinrdp-efi64 address-pool=$spool comment=$tag
+            /ip dhcp-server matcher add name=("thinrdp-efi64b-" . $sname) server=$sname code=93 value=0x0009 matching-type=exact option-set=thinrdp-efi64 address-pool=$spool comment=$tag
+            /ip dhcp-server matcher add name=("thinrdp-efi32-" . $sname) server=$sname code=93 value=0x0006 matching-type=exact option-set=thinrdp-efi32 address-pool=$spool comment=$tag
+            :set nm ($nm + 1)
+        }
+    }
+    :if ($nm = 0) do={ $say ("note: no DHCP server pool found inside the networks - UEFI boot not configured (BIOS boot works)") }
 } do={ :set applyErr ("error while applying settings: " . $applyE) }
 
 :if ($applyErr != "") do={
@@ -402,7 +499,7 @@ $say ("PLAN: ThinRDP " . $ver . ", mode " . $mode . ", networks " . $netList)
 :put ""
 :put "================ ThinRDP $ver installed ================"
 :put "mode:           $mode"
-:put "networks:       $netList (next-server = each network's gateway, boot-file undionly.kpxe)"
+:put ("networks:       " . $netList . " (BIOS: undionly.kpxe, UEFI: ipxe.efi / grubia32.efi)")
 :put "files:          $relDir"
 :put ("RDP config:     " . $dir . "/site/thinrdp/thinrdp.conf")
 :if ($mode = "container") do={
