@@ -1,0 +1,10 @@
+#!/bin/sh
+# Root shell on tty2 / ttyS0 only when DEBUG=1 (config) or thinrdp.debug (boot menu).
+. /etc/thinrdp/lib.sh
+[ "$DEBUG" = 1 ] || exec sleep 2147483647
+# serial port with nothing attached: don't spin
+case "$(readlink /proc/self/fd/0)" in
+  /dev/ttyS*) stty 115200 2>/dev/null || exec sleep 2147483647 ;;
+esac
+echo "ThinRDP debug shell. Logs: logread, /run/thinrdp/*.log"
+exec /bin/sh -l

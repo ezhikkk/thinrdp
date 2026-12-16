@@ -1,0 +1,6 @@
+FROM debian:trixie
+RUN apt-get update && apt-get install -y --no-install-recommends xrdp xorgxrdp xterm x11-apps openbox dbus-x11 \
+ && rm -rf /var/lib/apt/lists/* && useradd -m -s /bin/bash test && echo 'test:Test123!' | chpasswd \
+ && printf 'xsetroot -solid steelblue\nxterm -geometry 100x30+50+50 &\nexec openbox-session\n' > /home/test/.xsession && chown test /home/test/.xsession
+EXPOSE 3389
+CMD sh -c 'rm -f /var/run/xrdp/*.pid; xrdp-sesman && exec xrdp --nodaemon'

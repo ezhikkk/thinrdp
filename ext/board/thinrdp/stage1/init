@@ -1,0 +1,158 @@
+#!/bin/busybox sh
+# ThinRDP stage1: bring network up, fetch system packs over TFTP/HTTP,
+# stack them into an overlay root and switch_root into it.
+/bin/busybox --install -s /bin
+export PATH=/bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev 2>/dev/null
+mount -t tmpfs -o mode=0755 run /run
+mkdir -p /run/thinrdp /run/packs /run/layers /run/upper /run/work /newroot
+echo 1 > /proc/sys/kernel/printk 2>/dev/null
+
+log()  { echo "[thinrdp] $*" > /dev/console; echo "$*" >> /run/thinrdp/stage1.log; }
+die()  {
+    log "ERROR: $*"
+    log "Rebooting in 30 s (press Enter for a shell)"
+    if read -t 30 _ < /dev/console; then setsid cttyhack sh; fi
+    reboot -f
+}
+
+VER=$(cat /etc/thinrdp/version 2>/dev/null)
+
+# ---- kernel command line ----
+SRV= URL= BOOTMAC= DEBUG= EXTRA_PACKS= PREFIX=thinrdp
+for a in $(cat /proc/cmdline); do
+    case "$a" in
+        thinrdp.srv=*)   SRV=${a#*=} ;;
+        thinrdp.url=*)   URL=${a#*=} ;;
+        thinrdp.prefix=*) PREFIX=${a#*=} ;;
+        thinrdp.packs=*) EXTRA_PACKS=$(echo "${a#*=}" | tr , ' ') ;;
+        thinrdp.debug*)  DEBUG=1 ;;
+        BOOTIF=*)        BOOTMAC=$(echo "${a#*=}" | cut -c4- | tr - : | tr A-F a-f) ;;
+        ip=*)            [ -z "$SRV" ] && SRV=$(echo "${a#ip=}" | cut -d: -f2) ;;
+    esac
+done
+[ -n "$DEBUG" ] && echo 7 > /proc/sys/kernel/printk
+
+# ---- network ----
+log "Looking for a network card..."
+ip link set lo up
+IF=
+for i in $(seq 1 20); do
+    for n in /sys/class/net/*; do
+        n=${n##*/}; [ "$n" = lo ] && continue
+        ip link set "$n" up 2>/dev/null
+    done
+    # prefer the NIC we PXE-booted from
+    if [ -n "$BOOTMAC" ]; then
+        for n in /sys/class/net/*; do
+            [ "$(cat $n/address 2>/dev/null)" = "$BOOTMAC" ] && IF=${n##*/}
+        done
+    fi
+    if [ -z "$IF" ]; then
+        for n in /sys/class/net/*; do
+            [ "${n##*/}" = lo ] && continue
+            [ "$(cat $n/carrier 2>/dev/null)" = 1 ] && { IF=${n##*/}; break; }
+        done
+    fi
+    [ -n "$IF" ] && [ "$(cat /sys/class/net/$IF/carrier 2>/dev/null)" = 1 ] && break
+    sleep 1
+done
+[ -n "$IF" ] || die "no network card with link. Found: $(ls /sys/class/net | tr '\n' ' ')"
+MAC=$(cat /sys/class/net/$IF/address)
+log "Network: $IF ($MAC), DHCP..."
+udhcpc -i "$IF" -n -q -t 6 -T 3 -A 2 -O ntpsrv -O hostname -O tftp \
+       -x hostname:thin-$(echo $MAC | tr -d : | cut -c7-) \
+       -s /etc/udhcpc.script >/dev/null 2>&1 || die "no DHCP answer on $IF"
+. /run/thinrdp/net.env
+[ -n "$SRV" ] || SRV=${DHCP_SIADDR:-${DHCP_TFTP:-$DHCP_SERVERID}}
+[ "$SRV" = 0.0.0.0 ] && SRV=$DHCP_SERVERID
+log "IP $DHCP_IP, boot server ${URL:-tftp://$SRV}, version $VER"
+
+REPO=$(cat /etc/thinrdp/github-repo 2>/dev/null)
+for a in $(cat /proc/cmdline); do case "$a" in thinrdp.github=*) REPO=${a#*=} ;; esac; done
+# GitHub Pages mirror (no redirects): https://<owner>.github.io/<repo>/v<ver>/tftp/thinrdp
+case "$REPO" in ''|OWNER/*|none) GH= ;; *)
+    GH="https://$(echo ${REPO%%/*} | tr A-Z a-z).github.io/${REPO#*/}/v$VER/tftp/thinrdp" ;; esac
+
+fetch_local() {  # site-local sources only (configs live here, never on GitHub)
+    rm -f "$2"
+    if [ -n "$URL" ]; then
+        wget -q -T 20 -O "$2" "$URL/$1" 2>/dev/null && return 0
+    fi
+    if [ -n "$SRV" ]; then
+        tftp -g -b 1468 -r "$PREFIX/$1" -l "$2" "$SRV" 2>/dev/null && return 0
+        tftp -g -r "$PREFIX/$1" -l "$2" "$SRV" 2>/dev/null && return 0
+    fi
+    rm -f "$2"; return 1
+}
+verify() {  # verify <name> <file>: pack must match the checksum baked into this initrd
+    want=$(awk -v n="$1" '$2==n{print $1}' /etc/thinrdp/SHA256SUMS 2>/dev/null)
+    [ -z "$want" ] && return 0          # not a release pack (e.g. site extra pack)
+    [ "$(sha256sum "$2" | cut -d' ' -f1)" = "$want" ] && return 0
+    log "  $1: checksum mismatch, discarded"; rm -f "$2"; return 1
+}
+fetch_pack() {  # local first, then GitHub releases (needs internet, DNS)
+    fetch_local "$1" "$2" && verify "$1" "$2" && { SRC=local; return 0; }
+    if [ -n "$GH" ]; then
+        log "  $1: not available locally, fetching from GitHub Pages..."
+        wget -q -T 60 -O "$2" "$GH/$1" && verify "$1" "$2" && { SRC=github; return 0; }
+        rm -f "$2"
+    fi
+    return 1
+}
+
+# ---- config: global, then per-host override ----
+: > /run/thinrdp/thinrdp.conf
+fetch_local thinrdp.conf /run/thinrdp/g.conf && cat /run/thinrdp/g.conf >> /run/thinrdp/thinrdp.conf
+fetch_local "hosts/$(echo $MAC | tr : -).conf" /run/thinrdp/h.conf && {
+    log "Per-host config found for $MAC"
+    cat /run/thinrdp/h.conf >> /run/thinrdp/thinrdp.conf; }
+rm -f /run/thinrdp/g.conf /run/thinrdp/h.conf
+CONF_PACKS=$(. /run/thinrdp/thinrdp.conf 2>/dev/null; echo "$PACKS")
+
+# ---- decide which packs this box needs ----
+PACKS="system modules"
+for d in /sys/bus/pci/devices/*; do
+    v=$(cat $d/vendor); c=$(cat $d/class)
+    while read -r mv mc pack; do
+        case "$mv" in ''|\#*) continue ;; esac
+        [ "$mv" = "$v" ] || [ "$mv" = any ] || continue
+        case "$c" in $mc*) case " $PACKS " in *" $pack "*) ;; *) PACKS="$PACKS $pack" ;; esac ;; esac
+    done < /etc/packs.map
+done
+PACKS="$PACKS $CONF_PACKS $EXTRA_PACKS"
+
+LOWER=
+for p in $PACKS; do
+    case " $DONE " in *" $p "*) continue ;; esac; DONE="$DONE $p"
+    log "Loading $p..."
+    ok=
+    for try in 1 2 3; do fetch_pack "$p.sqfs" "/run/packs/$p.sqfs" && { ok=1; break; }; sleep 2; done
+    [ -n "$ok" ] && log "  $p: ok ($SRC, $(($(wc -c < /run/packs/$p.sqfs)/1024)) KB)"
+    if [ -z "$ok" ]; then
+        case "$p" in system|modules) die "cannot download $p.sqfs (tftp://$SRV, ${URL:-no http}, ${GH:-no GitHub mirror})" ;; esac
+        log "  pack $p not found, skipped"; continue
+    fi
+    mkdir -p "/run/layers/$p"
+    mount -t squashfs -o loop,ro "/run/packs/$p.sqfs" "/run/layers/$p" || die "corrupt pack $p.sqfs"
+    # later packs override earlier ones
+    LOWER="/run/layers/$p${LOWER:+:$LOWER}"
+done
+echo "$PACKS" > /run/thinrdp/packs
+
+mount -t overlay overlay -o "lowerdir=$LOWER,upperdir=/run/upper,workdir=/run/work" /newroot \
+    || die "overlay mount failed"
+[ -x /newroot/sbin/init ] || die "system.sqfs has no /sbin/init"
+
+cat > /run/thinrdp/boot.env <<EOF
+BOOT_IF=$IF
+BOOT_MAC=$MAC
+BOOT_SRV=$SRV
+BOOT_URL=$URL
+BOOT_DEBUG=$DEBUG
+EOF
+log "Starting system"
+for m in run dev proc sys; do mount --move /$m /newroot/$m; done
+exec switch_root /newroot /sbin/init

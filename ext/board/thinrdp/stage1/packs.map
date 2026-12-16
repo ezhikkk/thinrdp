@@ -1,0 +1,4 @@
+# Which extra packs stage1 fetches, by PCI vendor and class prefix.
+# <vendor|any> <class-prefix> <pack>
+# AMD/ATI display controllers -> radeon microcode (r100..evergreen)
+0x1002 0x03 fw-radeon

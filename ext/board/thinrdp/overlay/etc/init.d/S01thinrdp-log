@@ -1,0 +1,11 @@
+#!/bin/sh
+[ "$1" = start ] || exit 0
+. /etc/thinrdp/lib.sh
+hostname "${DHCP_HOSTNAME:-thin-$(echo $BOOT_MAC | tr -d : | cut -c7-)}"
+args="-C256"
+[ -n "$SYSLOG_SERVER" ] && args="$args -L -R $SYSLOG_SERVER"
+syslogd $args
+klogd
+# replay stage1 log into syslog so remote collectors see the boot too
+[ -r /run/thinrdp/stage1.log ] && logger -t stage1 -f /run/thinrdp/stage1.log
+logger -t thinrdp "boot: mac=$BOOT_MAC ip=$DHCP_IP srv=$BOOT_SRV packs=$(cat /run/thinrdp/packs 2>/dev/null)"

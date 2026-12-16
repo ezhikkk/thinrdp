@@ -1,0 +1,21 @@
+{{template "head"}}
+<h2>Settings: {{.Name}}</h2>
+{{with .Msg}}<div class="msg">{{.}}</div>{{end}}
+<div class="cols"><div>
+<form method="post"><input type="hidden" name="f" value="{{.Name}}">
+<textarea name="content" spellcheck="false">{{.Content}}</textarea>
+<p><button name="action" value="save">Save (current version is backed up)</button></p></form>
+{{if .View}}<h3>Backup {{.ViewName}}</h3><pre>{{.View}}</pre>{{end}}
+<p class="small">Shell syntax: <code>RDP_SERVER=10.0.0.5</code>, <code>RDP_DOMAIN=CORP</code>, <code>RDP_OPTS="/drive:usb,/media"</code>,
+<code>VIDEO=vesa</code>, <code>RESOLUTION=1280x1024</code>, <code>VNC_PASSWORD=…</code>, <code>DEBUG=1</code>. A per-host file overrides the site file.</p>
+</div><div>
+<h3>Files</h3>
+<p><a href="/config?f=thinrdp.conf">thinrdp.conf (site)</a></p>
+{{range .Hosts}}<p><a href="/config?f={{.}}">{{.}}</a></p>{{end}}
+<form method="get"><input name="newmac" placeholder="MAC of a new client" size="18"> <button>create</button></form>
+<h3>Backups</h3>
+{{range .Backups}}<p>{{.Time}}<br><a href="/config?f={{$.Name}}&view={{.File}}">view</a>
+<form class="inline" method="post" onsubmit="return confirm('Restore the version from {{.Time}}?')"><input type="hidden" name="f" value="{{$.Name}}"><input type="hidden" name="backup" value="{{.File}}"><button name="action" value="restore">restore</button></form></p>
+{{else}}<p class="small">none yet</p>{{end}}
+</div></div>
+</main></body></html>

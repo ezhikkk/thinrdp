@@ -1,0 +1,5 @@
+config BR2_PACKAGE_THINLOGIN
+	bool "thinlogin"
+	depends on BR2_PACKAGE_FLTK
+	help
+	  Tiny FLTK login dialog for the thin client.

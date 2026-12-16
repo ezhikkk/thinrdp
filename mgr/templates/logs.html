@@ -1,0 +1,7 @@
+{{template "head"}}
+<h2>Logs {{.IP}}</h2>
+<p>{{range .IPs}}<a class="btn" href="/logs?ip={{.}}">{{.}}</a> {{end}}</p>
+{{if .IP}}<p><a href="/logs?ip={{.IP}}&raw=1">plain text</a></p>
+<pre>{{range .Lines}}{{if not .T.IsZero}}{{.T.Format "02.01 15:04:05"}} {{end}}{{.Msg}}
+{{else}}no entries{{end}}</pre>{{end}}
+</main></body></html>

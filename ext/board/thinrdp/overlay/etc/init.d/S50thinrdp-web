@@ -1,0 +1,12 @@
+#!/bin/sh
+[ "$1" = start ] || exit 0
+. /etc/thinrdp/lib.sh
+[ "$WEB" = 1 ] || exit 0
+mkdir -p /run/www/cgi-bin
+ln -sf /usr/share/thinrdp/www/index.cgi /run/www/cgi-bin/index.cgi
+echo '<meta http-equiv="refresh" content="0;url=/cgi-bin/index.cgi">' > /run/www/index.html
+: > /run/www/httpd.conf
+if [ -n "$WEB_PASSWORD" ]; then
+    echo "/:admin:$(httpd -m "$WEB_PASSWORD")" >> /run/www/httpd.conf
+fi
+httpd -p 80 -h /run/www -c /run/www/httpd.conf

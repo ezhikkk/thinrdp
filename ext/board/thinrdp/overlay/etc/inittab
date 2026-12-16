@@ -1,0 +1,8 @@
+::sysinit:/bin/mkdir -p /dev/pts /dev/shm
+::sysinit:/bin/mount -a -t devpts,tmpfs
+::sysinit:/etc/init.d/rcS
+tty1::respawn:/usr/sbin/thinrdp-x
+tty2::respawn:/usr/sbin/thinrdp-debugsh
+ttyS0::respawn:/usr/sbin/thinrdp-debugsh
+::ctrlaltdel:/sbin/reboot
+::shutdown:/etc/init.d/rcK

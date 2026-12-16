@@ -1,0 +1,27 @@
+#!/bin/sh
+# Heartbeat to the management server + simple remote commands.
+. /etc/thinrdp/lib.sh
+url=$MGMT_URL
+if [ -z "$url" ] && [ -n "$BOOT_URL" ]; then
+    url=$(echo "$BOOT_URL" | sed -E 's#^(https?://[^/]+).*#\1#')
+fi
+[ -n "$url" ] || exit 0
+ver=$(cat /etc/thinrdp/version 2>/dev/null)
+while :; do
+    . /etc/thinrdp/lib.sh
+    rdp=0; pidof xfreerdp >/dev/null && rdp=1
+    x=0; pidof Xorg >/dev/null && x=1
+    data="mac=$BOOT_MAC&ip=$DHCP_IP&host=$(hostname)&ver=$ver&up=$(cut -d. -f1 /proc/uptime)"
+    data="$data&mem=$(awk '/MemTotal/{t=$2}/MemAvailable/{a=$2}END{print int(t/1024)"/"int(a/1024)}' /proc/meminfo)"
+    data="$data&cpu=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ *//;s/ /+/g;s/&//g')"
+    data="$data&video=$(cat /run/thinrdp/video.ok 2>/dev/null)&mode=$(awk '/\*/{print $1; exit}' /run/thinrdp/xrandr.txt 2>/dev/null)"
+    data="$data&x=$x&rdp=$rdp&user=$(cat /run/thinrdp/rdp.user 2>/dev/null)&server=$RDP_SERVER"
+    data="$data&packs=$(cat /run/thinrdp/packs 2>/dev/null | tr ' ' '+')&lastrc=$(cat /run/thinrdp/rdp.rc 2>/dev/null)"
+    resp=$(wget -q -T 10 -O - --post-data "$data" "$url/api/hb" 2>/dev/null)
+    case "$resp" in
+        *cmd=reboot*)   logger -t agent "remote reboot"; reboot ;;
+        *cmd=poweroff*) logger -t agent "remote poweroff"; poweroff ;;
+        *cmd=restart-x*) logger -t agent "remote X restart"; killall Xorg ;;
+    esac
+    sleep "${MGMT_INTERVAL:-60}"
+done

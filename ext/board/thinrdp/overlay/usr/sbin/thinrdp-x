@@ -1,0 +1,45 @@
+#!/bin/sh
+# Start X with automatic video-driver fallback:
+#   remembered good driver -> configured/auto (KMS or native) -> vesa -> fbdev
+. /etc/thinrdp/lib.sh
+D=/run/thinrdp
+CONF=/etc/X11/xorg.conf.d/20-thinrdp-video.conf
+udevadm settle -t 15 2>/dev/null; sleep 1
+
+order="$(cat $D/video.ok 2>/dev/null) $VIDEO vesa fbdev"
+tried=" "
+for drv in $order; do
+    case "$tried" in *" $drv "*) continue ;; esac; tried="$tried$drv "
+    # vesa/fbdev need the BIOS/firmware framebuffer, not a KMS driver holding the card
+    rm -f $CONF
+    if [ "$drv" != auto ]; then
+        cat > $CONF <<X
+Section "Device"
+    Identifier "thinrdp"
+    Driver "$drv"
+EndSection
+X
+    fi
+    [ "$drv" = fbdev ] && [ ! -e /dev/fb0 ] && { log "skip fbdev: no /dev/fb0"; continue; }
+    log "X: trying driver '$drv'"
+    echo "Starting graphics (driver: $drv)..." > /dev/tty1
+    rm -f $D/x.up; echo "$drv" > $D/video.try
+    xinit /usr/libexec/thinrdp-session -- /usr/bin/Xorg :0 vt1 -nolisten tcp -keeptty \
+          -novtswitch -logfile $D/Xorg.$drv.log >> $D/x-session.log 2>&1
+    if [ -f $D/x.up ]; then
+        echo "$drv" > $D/video.ok
+        exit 0            # init respawns us with the remembered driver
+    fi
+    log "X: driver '$drv' failed, see $D/Xorg.$drv.log"
+done
+
+rm -f $D/video.ok
+clear > /dev/tty1
+cat > /dev/tty1 <<M
+
+  Graphics failed with every driver ($tried).
+  Logs: /run/thinrdp/Xorg.*.log
+  Try the "safe" or "safe800" boot menu entry.
+  Retrying in 60 seconds.
+M
+sleep 60

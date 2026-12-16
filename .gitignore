@@ -1,0 +1,16 @@
+/buildroot-*/
+/out-tftp/
+/site/
+/*.log
+/ipxe/out/
+/ipxe/ipxe/
+/mgr/bin/
+/mgr/dist/
+/test/chr/*.img
+/test/chr/pkgs/
+/test/mgrdata/
+/test/tftp*/
+.DS_Store
+/buildroot-*.tar.*
+/test/chr/*.zip
+/ipxe/embed.ipxe

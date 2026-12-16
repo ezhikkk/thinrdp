@@ -1,0 +1,16 @@
+{{define "head"}}<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>ThinRDP</title>
+<style>
+body{font:14px system-ui,sans-serif;margin:0;background:#f4f5f7;color:#1d2b3a}
+nav{background:#1d2b3a;padding:10px 20px}nav a{color:#cfe0f0;margin-right:18px;text-decoration:none}
+nav b{color:#fff;margin-right:24px}main{padding:16px 20px}
+table{border-collapse:collapse;background:#fff;width:100%}th,td{padding:6px 10px;border-bottom:1px solid #e3e6ea;text-align:left;vertical-align:top}
+th{background:#eef1f4;font-weight:600}.on{color:#1a7f37}.off{color:#999}.err{color:#c62828}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}.dot.on{background:#1a7f37}.dot.off{background:#bbb}
+button,.btn{font:inherit;padding:3px 9px;border:1px solid #b8c2cc;background:#fff;border-radius:4px;cursor:pointer;color:#1d2b3a;text-decoration:none}
+button:hover,.btn:hover{background:#eef1f4}form.inline{display:inline}
+textarea{width:100%;height:420px;font:13px ui-monospace,monospace}pre{background:#fff;padding:10px;overflow:auto}
+.msg{background:#e7f3ea;border:1px solid #b6dcc0;padding:8px;margin-bottom:12px}.small{color:#667;font-size:12px}
+.cols{display:flex;gap:20px}.cols>div:first-child{flex:3}.cols>div:last-child{flex:1;min-width:220px}
+</style></head><body><nav><b>ThinRDP</b><a href="/">Clients</a><a href="/config">RDP settings</a><a href="/logs">Logs</a>
+<span class="small" style="float:right;color:#8aa">mgr {{ver}}</span></nav><main>{{end}}

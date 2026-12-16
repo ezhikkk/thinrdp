@@ -1,0 +1,26 @@
+{{template "head"}}
+<meta http-equiv="refresh" content="20">
+<h2>Clients: {{.Online}} online of {{.Total}}</h2>
+<table><tr><th>Client</th><th>Hardware</th><th>Video</th><th>RDP</th><th>Uptime</th><th>Last seen</th><th></th></tr>
+{{range .Clients}}<tr>
+<td><span class="dot {{if .Online}}on{{else}}off{{end}}"></span><b>{{.Host}}</b><br>
+<span class="small">{{.IP}} · {{.MAC}} · v{{.Ver}}</span></td>
+<td>{{.CPU}}<br><span class="small">RAM {{.Mem}} MB (total/free) · {{.Packs}}</span></td>
+<td>{{if .X}}{{.Video}} {{.Mode}}{{else}}<span class="err">X not running</span>{{end}}</td>
+<td>{{if .RDP}}<span class="on">● {{.User}}</span>{{else}}<span class="off">no session</span>{{end}}
+{{with .RCText}}<br><span class="err">{{.}}</span>{{end}}<br><span class="small">{{.Server}}</span></td>
+<td>{{.UptimeStr}}</td><td>{{since .LastSeen}}</td>
+<td style="white-space:nowrap">
+<a class="btn" href="http://{{.IP}}/" target="_blank">status</a>
+<a class="btn" href="/logs?ip={{.IP}}">logs</a>
+<a class="btn" href="vnc://{{.IP}}:5900">VNC</a>
+<a class="btn" href="/config?newmac={{.MAC}}">config</a><br style="margin-bottom:4px">
+<form class="inline" method="post" action="/api/cmd" onsubmit="return confirm('Restart graphics on {{.Host}}?')"><input type="hidden" name="mac" value="{{.MAC}}"><button name="cmd" value="restart-x">restart X</button></form>
+<form class="inline" method="post" action="/api/cmd" onsubmit="return confirm('Reboot {{.Host}}?')"><input type="hidden" name="mac" value="{{.MAC}}"><button name="cmd" value="reboot">reboot</button></form>
+<form class="inline" method="post" action="/api/cmd" onsubmit="return confirm('Power off {{.Host}}?')"><input type="hidden" name="mac" value="{{.MAC}}"><button name="cmd" value="poweroff">power off</button></form>
+{{if not .Online}}<form class="inline" method="post" action="/api/cmd"><input type="hidden" name="mac" value="{{.MAC}}"><button name="cmd" value="forget">forget</button></form>{{end}}
+</td></tr>
+{{else}}<tr><td colspan="7">No client has reported yet. Clients report every minute when booted via the management server or with MGMT_URL set.</td></tr>{{end}}
+</table>
+<p class="small">Commands are delivered with the next heartbeat (within a minute).</p>
+</main></body></html>

@@ -1,0 +1,31 @@
+#!/bin/sh
+# udhcpc hook shared by stage1 and stage2. Never deconfigures the
+# interface: dropping the IP would kill a running RDP session.
+D=/run/thinrdp
+mkdir -p $D
+case "$1" in
+  bound|renew)
+    ip addr replace "$ip/${mask:-24}" dev "$interface" ${broadcast:+broadcast $broadcast}
+    if [ -n "$router" ]; then
+        ip route replace default via "${router%% *}" dev "$interface"
+    fi
+    : > $D/resolv.conf.new
+    [ -n "$domain" ] && echo "search $domain" >> $D/resolv.conf.new
+    for s in $dns; do echo "nameserver $s" >> $D/resolv.conf.new; done
+    mv $D/resolv.conf.new $D/resolv.conf
+    cat > $D/net.env <<E
+DHCP_IF=$interface
+DHCP_IP=$ip
+DHCP_MASK=${mask:-24}
+DHCP_ROUTER=${router%% *}
+DHCP_DNS="$dns"
+DHCP_DOMAIN=$domain
+DHCP_SIADDR=$siaddr
+DHCP_SERVERID=$serverid
+DHCP_TFTP=$tftp
+DHCP_NTP="$ntpsrv"
+DHCP_HOSTNAME=$hostname
+E
+    ;;
+esac
+exit 0

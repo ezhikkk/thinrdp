@@ -1,0 +1,15 @@
+#!/bin/sh
+[ "$1" = start ] || exit 0
+. /etc/thinrdp/lib.sh
+# keep the DHCP lease alive (stage1 got it with -q)
+udhcpc -i "$BOOT_IF" -b -S -t 0 -A 5 -O ntpsrv -O hostname -s /usr/share/thinrdp/udhcpc.script >/dev/null 2>&1
+# time sync (CredSSP/Kerberos care about clocks)
+ntp=${NTP_SERVER:-${DHCP_NTP%% *}}; ntp=${ntp:-$DHCP_ROUTER}
+[ -n "$ntp" ] && (ntpd -n -q -p "$ntp" >/dev/null 2>&1; ntpd -p "$ntp") &
+# optional remote access
+if [ -n "$SSH_PUBKEY" ]; then
+    mkdir -p /root/.ssh /etc/dropbear; chmod 700 /root/.ssh
+    echo "$SSH_PUBKEY" > /root/.ssh/authorized_keys
+    dropbear -R -s -g
+fi
+exit 0

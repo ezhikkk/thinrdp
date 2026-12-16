@@ -1,0 +1,5 @@
+#!/bin/sh
+[ "$1" = start ] || exit 0
+. /etc/thinrdp/lib.sh
+hostname "${DHCP_HOSTNAME:-thin-$(echo $BOOT_MAC | tr -d : | cut -c7-)}"
+[ -f "/usr/share/zoneinfo/$TZ" ] && ln -sf "/usr/share/zoneinfo/$TZ" /etc/localtime

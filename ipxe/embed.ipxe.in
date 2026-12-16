@@ -1,0 +1,46 @@
+#!ipxe
+# ThinRDP iPXE. Sources, in order:
+#   1. DHCP option 210 (http://<mgr>/thinrdp) — management container, fastest
+#   2. tftp://<next-server>/thinrdp           — files on the router
+#   3. GitHub Pages over HTTPS                — when the router has no room
+echo ThinRDP @VER@ (iPXE)
+:retry_dhcp
+dhcp || goto retry_dhcp
+set gh @PAGES@/v@VER@/tftp/thinrdp
+set tf tftp://${next-server}/thinrdp
+set args BOOTIF=01-${netX/mac:hexhyp} thinrdp.srv=${next-server}
+set http ${210:string}
+
+menu ThinRDP @VER@
+item normal   Normal boot
+item safe     Safe video (VESA)
+item safe800  Safe video 800x600 (framebuffer)
+item debug    Debug (root console on Ctrl+Alt+F2)
+choose --timeout 3000 --default normal target || set target normal
+goto ${target}
+:normal
+set extra quiet loglevel=3
+goto boot
+:safe
+set extra quiet loglevel=3 nomodeset thinrdp.video=vesa
+goto boot
+:safe800
+set extra quiet loglevel=3 nomodeset vga=0x314 thinrdp.video=fbdev thinrdp.res=800x600
+goto boot
+:debug
+set extra loglevel=7 thinrdp.debug
+goto boot
+
+:boot
+isset ${http} || goto try_tftp
+echo Loading from ${http} ...
+kernel ${http}/vmlinuz ${args} thinrdp.url=${http} ${extra} && initrd ${http}/initrd.xz && boot ||
+:try_tftp
+echo Loading from ${tf} ...
+kernel ${tf}/vmlinuz ${args} ${extra} && initrd ${tf}/initrd.xz && boot ||
+echo Not on the router, syncing clock and fetching from GitHub Pages...
+ntp ${next-server} || ntp pool.ntp.org ||
+kernel ${gh}/vmlinuz ${args} ${extra} && initrd ${gh}/initrd.xz && boot ||
+echo Boot failed, retrying in 10 s
+sleep 10
+goto boot
