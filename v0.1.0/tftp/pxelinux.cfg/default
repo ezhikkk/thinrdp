@@ -1,0 +1,29 @@
+DEFAULT thinrdp
+PROMPT 1
+TIMEOUT 30
+DISPLAY boot.msg
+# IPAPPEND 3 = ip=client:server:gw:mask + BOOTIF=<mac>, stage1 uses both
+
+LABEL thinrdp
+  KERNEL thinrdp/vmlinuz
+  INITRD thinrdp/initrd.xz
+  APPEND quiet loglevel=3
+  IPAPPEND 3
+
+LABEL safe
+  KERNEL thinrdp/vmlinuz
+  INITRD thinrdp/initrd.xz
+  APPEND quiet loglevel=3 nomodeset thinrdp.video=vesa
+  IPAPPEND 3
+
+LABEL safe800
+  KERNEL thinrdp/vmlinuz
+  INITRD thinrdp/initrd.xz
+  APPEND quiet loglevel=3 nomodeset vga=0x314 thinrdp.video=fbdev thinrdp.res=800x600
+  IPAPPEND 3
+
+LABEL debug
+  KERNEL thinrdp/vmlinuz
+  INITRD thinrdp/initrd.xz
+  APPEND loglevel=7 thinrdp.debug
+  IPAPPEND 3
